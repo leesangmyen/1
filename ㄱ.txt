@@ -1,0 +1,253 @@
+//@version=6
+strategy("Phoenix95 Integrated Signal Generator - Fixed", shorttitle="PHX95-FIXED", overlay=true, 
+         max_bars_back=500, pyramiding=1, default_qty_type=strategy.percent_of_equity, default_qty_value=100)
+
+// Phoenix95 Essential Basic Indicators (calculated once)
+sma20 = ta.sma(close, 20)
+sma50 = ta.sma(close, 50)
+sma200 = ta.sma(close, 200)
+rsi14 = ta.rsi(close, 14)
+volume_avg = ta.sma(volume, 20)
+atr14 = ta.atr(14)
+
+// MACD variables
+[macdLine, macdSignal, macdHist] = ta.macd(close, 12, 26, 9)
+
+// Stage 1: Fast Filtering (90% terminate immediately)
+basicBuyCondition = ta.crossover(sma20, sma50) and 
+                   rsi14 > 40 and rsi14 < 70 and 
+                   volume > volume_avg * 1.2 and
+                   close > sma200
+
+// Fixed: Properly declare all variables in global scope
+var float alphaScore = 0.0
+var float smartScore = 0.0
+var float liquidityScore = 0.0
+var string marketRegime = "neutral"
+var float priceVolatility = 0.0
+var float momentumIndex = 0.0
+var float supportLevel = 0.0
+var float resistanceLevel = 0.0
+var float pricePosition = 0.0
+var float volumeProfile = 0.0
+var float finalConfidence = 0.0
+var float baseConfidence = 0.0  // Fixed: Properly declared
+var int signalStrength = 0
+var bool finalBuySignal = false
+
+// Fixed: Declare variables used in payload generation
+var string signal_id = ""
+var string symbol_str = ""
+var string timeframe_str = ""
+var string chartPattern = ""
+var int currentTime = 0
+
+// Stage 2: Phoenix95 Core Indicators Calculation (only when basic condition is met)
+if basicBuyCondition
+    // Alpha Score (trend + momentum)
+    alphaScore := sma20 / sma50 - 1
+    
+    // Smart Score (RSI + volume combined)
+    smartScore := (rsi14 / 50 - 1) * (volume / volume_avg)
+    
+    // Liquidity Score
+    liquidityScore := volume / ta.sma(volume, 50)
+    
+    // Market Regime
+    marketRegime := close > sma200 ? "bull" : "bear"
+    
+    // Advanced technical indicators
+    priceVolatility := ta.stdev(close, 20) / sma20
+    momentumIndex := (close - close[10]) / close[10]
+    
+    // Market structure analysis
+    supportLevel := ta.lowest(low, 50)
+    resistanceLevel := ta.highest(high, 50)
+    pricePosition := resistanceLevel != supportLevel ? 
+    (close - supportLevel) / (resistanceLevel - supportLevel) : 0.5
+    
+    // Volume profile
+    volumeProfile := volume / volume_avg
+    
+    // Stage 3: Multi-condition signal generation
+    condition1 = basicBuyCondition
+    condition2 = macdLine > 0 and macdLine > macdSignal
+    condition3 = alphaScore > 0.02
+    condition4 = smartScore > 0.1
+    condition5 = pricePosition > 0.3 and pricePosition < 0.8
+    
+    // Signal strength calculation (out of 5)
+    signalStrength := (condition1 ? 1 : 0) + (condition2 ? 1 : 0) + 
+                     (condition3 ? 1 : 0) + (condition4 ? 1 : 0) + (condition5 ? 1 : 0)
+    
+    // Final buy signal (4 out of 5 conditions)
+    finalBuySignal := signalStrength >= 4
+    
+// 올바른 순서로 수정된 코드
+
+if basicBuyCondition
+    // Alpha Score (trend + momentum)
+    alphaScore := sma20 / sma50 - 1
+    
+    // Smart Score (RSI + volume combined)
+    smartScore := (rsi14 / 50 - 1) * (volume / volume_avg)
+    
+    // Liquidity Score
+    liquidityScore := volume / ta.sma(volume, 50)
+    
+    // Market Regime
+    marketRegime := close > sma200 ? "bull" : "bear"
+    
+    // Advanced technical indicators
+    priceVolatility := ta.stdev(close, 20) / sma20
+    momentumIndex := (close - close[10]) / close[10]
+    
+    // Market structure analysis
+  supportLevel := ta.lowest(low, 50)
+    resistanceLevel := ta.highest(high, 50)
+    
+    // ✅ 0으로 나누기 방지 - 중요한 수정!
+    pricePosition := resistanceLevel != supportLevel ? 
+        (close - supportLevel) / (resistanceLevel - supportLevel) : 0.5
+    
+    // Volume profile
+    volumeProfile := volume / volume_avg
+    
+    // Stage 3: Multi-condition signal generation
+    condition1 = basicBuyCondition
+    condition2 = macdLine > 0 and macdLine > macdSignal
+    condition3 = alphaScore > 0.02
+    condition4 = smartScore > 0.1
+    condition5 = pricePosition > 0.3 and pricePosition < 0.8
+    
+    // Signal strength calculation (out of 5) - 먼저 계산
+    signalStrength := (condition1 ? 1 : 0) + (condition2 ? 1 : 0) + 
+                     (condition3 ? 1 : 0) + (condition4 ? 1 : 0) + (condition5 ? 1 : 0)
+    
+    // Final buy signal (4 out of 5 conditions) - signalStrength 계산 후에
+    finalBuySignal := signalStrength >= 4
+    
+    // Phoenix95 confidence calculation (0.5~0.95 range)
+    baseConfidence := signalStrength / 5.0
+    finalConfidence := math.max(0.5, math.min(0.95, 
+        baseConfidence * math.max(0.5, 1.0 - priceVolatility) + 
+        math.min(0.1, volumeProfile * 0.05) + 
+        (marketRegime == "bull" ? 0.05 : 0.0)))
+        
+else
+    // Reset signal when conditions not met
+    finalBuySignal := false
+    signalStrength := 0
+    finalConfidence := 0.5  // 기본값 설정
+
+// Duplicate signal prevention
+var float lastSignalTime = na
+var string lastSignalType = na
+minInterval = 30 * 60000  // 30 minutes
+
+// Stage 4: Phoenix95 Standard Webhook Transmission (Fixed: Only execute when conditions are met)
+if finalBuySignal and barstate.isconfirmed
+    currentTime := time
+    timeSinceLastSignal = currentTime - lastSignalTime
+    
+    if na(lastSignalTime) or timeSinceLastSignal > minInterval
+        
+        // Phoenix95 standard payload generation
+        signal_id := "PS_" + str.tostring(time) + "_" + str.tostring(math.random(1000, 9999))
+        symbol_str := str.tostring(syminfo.ticker)
+        timeframe_str := timeframe.period
+        
+        chartPattern := alphaScore > 0.05 ? "BULLISH_BREAKOUT" : "NORMAL"
+        
+        var string phoenixPayload = '{"signal_id":"' + signal_id + '","symbol":"' + symbol_str + '","action":"buy","price":' + str.tostring(close) + ',"confidence":' + str.tostring(finalConfidence) + ',"alpha_score":' + str.tostring(alphaScore) + ',"smart_score":' + str.tostring(smartScore) + ',"liquidity_score":' + str.tostring(liquidityScore) + ',"market_regime":"' + marketRegime + '","rsi":' + str.tostring(rsi14) + ',"macd":' + str.tostring(macdLine) + ',"volume":' + str.tostring(volume) + ',"volume_profile":' + str.tostring(volumeProfile) + ',"volatility":' + str.tostring(priceVolatility) + ',"momentum":' + str.tostring(momentumIndex) + ',"price_position":' + str.tostring(pricePosition) + ',"support_level":' + str.tostring(supportLevel) + ',"resistance_level":' + str.tostring(resistanceLevel) + ',"timeframe":"' + timeframe_str + '","strategy":"PHOENIX95_HEDGE_FUND_V7","timestamp":' + str.tostring(time) + ',"signal_strength":' + str.tostring(signalStrength) + ',"chart_pattern":"' + chartPattern + '","phoenix95_optimized":{"normalized_rsi":' + str.tostring(rsi14 / 100) + ',"normalized_volume":' + str.tostring(math.min(1.0, volumeProfile / 2.0)) + ',"normalized_momentum":' + str.tostring((momentumIndex + 0.1) / 0.2) + ',"signal_quality_score":' + str.tostring(finalConfidence * signalStrength / 5) + ',"market_condition_score":' + str.tostring(liquidityScore * (1 - priceVolatility)) + '}}'
+        
+        // Webhook transmission (Fixed: Only execute once, inside condition)
+        alert(phoenixPayload, alert.freq_once_per_bar)
+        strategy.entry("PHX95_BUY", strategy.long)
+        
+        // State update
+        lastSignalTime := currentTime
+        lastSignalType := "BUY"
+
+// Fixed: Sell signal (corrected to use crossunder for sell)
+basicSellCondition = ta.crossunder(sma20, sma50) and (rsi14 > 75 or rsi14 < 25) and volume > volume[1]
+
+if basicSellCondition and barstate.isconfirmed
+    strategy.close("PHX95_BUY")
+
+    // Fixed: Properly formatted sell payload
+    sellPayload = '{"signal_id":"PS_SELL_' + str.tostring(time) + '","symbol":"' + syminfo.ticker + '","action":"sell","price":' + str.tostring(close) + ',"strategy":"PHOENIX95_HEDGE_FUND_V7"}'
+
+    alert(sellPayload, alert.freq_once_per_bar)
+
+// Phoenix95 System Performance Tracking
+var int phoenixSignals = 0
+var int highQualitySignals = 0
+var float avgConfidence = 0.0
+
+if finalBuySignal and barstate.isconfirmed
+    phoenixSignals += 1
+    avgConfidence := (avgConfidence * (phoenixSignals - 1) + finalConfidence) / phoenixSignals
+    
+    if finalConfidence > 0.8
+        highQualitySignals += 1
+
+// Phoenix95 Dashboard
+var table phoenix_dashboard = na
+
+if barstate.isfirst
+    phoenix_dashboard := table.new(position.top_right, 2, 8, 
+                                  bgcolor=color.new(color.black, 80), border_width=1)
+
+if barstate.islast and not na(phoenix_dashboard)
+    // Header
+    table.cell(phoenix_dashboard, 0, 0, "Phoenix95", 
+              text_color=color.white, bgcolor=color.purple, text_size=size.normal)
+    table.cell(phoenix_dashboard, 1, 0, "Fixed System", 
+              text_color=color.white, bgcolor=color.purple, text_size=size.normal)
+    
+    // Current status
+    currentStatus = finalBuySignal ? "BUY" : "MONITOR"
+    table.cell(phoenix_dashboard, 0, 1, "Signal Status", text_color=color.white)
+    table.cell(phoenix_dashboard, 1, 1, currentStatus, 
+              text_color=finalBuySignal ? color.lime : color.gray)
+    
+    // Signal strength
+    table.cell(phoenix_dashboard, 0, 2, "Signal Strength", text_color=color.white)
+    table.cell(phoenix_dashboard, 1, 2, str.tostring(signalStrength) + "/5", 
+              text_color=signalStrength >= 4 ? color.lime : color.orange)
+    
+    // Confidence
+    table.cell(phoenix_dashboard, 0, 3, "Confidence", text_color=color.white)
+    table.cell(phoenix_dashboard, 1, 3, str.tostring(math.round(finalConfidence * 100, 1)) + "%", 
+              text_color=finalConfidence > 0.8 ? color.lime : color.yellow)
+    
+    // Alpha score
+    table.cell(phoenix_dashboard, 0, 4, "Alpha Score", text_color=color.white)
+    table.cell(phoenix_dashboard, 1, 4, str.tostring(math.round(alphaScore * 100, 2)) + "%", 
+              text_color=alphaScore > 0.02 ? color.lime : color.gray)
+    
+    // Market state
+    table.cell(phoenix_dashboard, 0, 5, "Market Regime", text_color=color.white)
+    table.cell(phoenix_dashboard, 1, 5, marketRegime, 
+              text_color=marketRegime == "bull" ? color.lime : color.red)
+    
+    // Performance indicators
+    table.cell(phoenix_dashboard, 0, 6, "Total Signals", text_color=color.white)
+    table.cell(phoenix_dashboard, 1, 6, str.tostring(phoenixSignals), text_color=color.cyan)
+    
+    qualityRate = phoenixSignals > 0 ? highQualitySignals / phoenixSignals * 100 : 0
+    table.cell(phoenix_dashboard, 0, 7, "Quality Rate", text_color=color.white)
+    table.cell(phoenix_dashboard, 1, 7, str.tostring(math.round(qualityRate, 1)) + "%", 
+              text_color=qualityRate > 70 ? color.lime : color.orange)
+
+// Visual signals on chart
+plotshape(finalBuySignal, title="Phoenix95 Buy Signal", location=location.belowbar, 
+          style=shape.triangleup, size=size.small, color=color.lime)
+plotshape(basicSellCondition, title="Phoenix95 Sell Signal", location=location.abovebar, 
+          style=shape.triangledown, size=size.small, color=color.red)
+
+// Plot moving averages
+plot(sma20, "SMA 20", color=color.blue, linewidth=1)
+plot(sma50, "SMA 50", color=color.orange, linewidth=1)
+plot(sma200, "SMA 200", color=color.red, linewidth=2)
